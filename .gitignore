@@ -1,0 +1,12 @@
+.gradle/
+build/
+local.properties
+*.jks
+*.keystore
+.idea/
+.cxx/
+# fetched by scripts/fetch-assets.sh / CI
+app/src/main/assets/xterm.js
+app/src/main/assets/xterm.css
+app/src/main/assets/addon-fit.js
+app/src/main/jniLibs/

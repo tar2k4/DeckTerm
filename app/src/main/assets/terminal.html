@@ -1,0 +1,101 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<link rel="stylesheet" href="xterm.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0f14; overflow: hidden; }
+  #wrap { display: flex; flex-direction: column; height: 100%; }
+  #term { flex: 1; min-height: 0; padding: 4px 2px 0 4px; }
+  #keys { display: flex; gap: 4px; padding: 4px; background: #161b22; }
+  #keys button {
+    flex: 1; min-width: 0; padding: 11px 0; border: 0; border-radius: 6px;
+    background: #21262d; color: #c9d1d9; font: 14px monospace;
+  }
+  #keys button.on { background: #1f6feb; color: #fff; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="term"></div>
+  <div id="keys">
+    <button data-k="esc">ESC</button>
+    <button data-k="tab">TAB</button>
+    <button data-k="ctrl" id="ctrl">CTRL</button>
+    <button data-k="left">&larr;</button>
+    <button data-k="up">&uarr;</button>
+    <button data-k="down">&darr;</button>
+    <button data-k="right">&rarr;</button>
+    <button data-k="-">-</button>
+    <button data-k="/">/</button>
+    <button data-k="|">|</button>
+  </div>
+</div>
+
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script>
+  const term = new Terminal({
+    fontSize: 14,
+    fontFamily: 'monospace',
+    cursorBlink: true,
+    scrollback: 5000,
+    allowProposedApi: true,
+    theme: { background: '#0b0f14' }
+  });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(document.getElementById('term'));
+  fit.fit();
+
+  let ctrl = false;
+  function setCtrl(v) { ctrl = v; document.getElementById('ctrl').classList.toggle('on', v); }
+
+  function toB64(s) {
+    const bytes = new TextEncoder().encode(s);
+    let r = '';
+    bytes.forEach(function (b) { r += String.fromCharCode(b); });
+    return btoa(r);
+  }
+  function send(s) { Bridge.input(toB64(s)); }
+
+  term.onData(function (d) {
+    if (ctrl && d.length === 1) {
+      const c = d.toUpperCase().charCodeAt(0);
+      if (c >= 64 && c <= 95) d = String.fromCharCode(c - 64);
+      setCtrl(false);
+    }
+    send(d);
+  });
+
+  // called from Kotlin with base64 output from the shell
+  function w(b64) {
+    const bin = atob(b64);
+    const a = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+    term.write(a);
+  }
+  function msg(t) { term.write('\r\n\x1b[33m' + t + '\x1b[0m\r\n'); }
+
+  const SEQ = { esc: '\x1b', tab: '\t', up: '\x1b[A', down: '\x1b[B', right: '\x1b[C', left: '\x1b[D' };
+  document.querySelectorAll('#keys button').forEach(function (btn) {
+    // pointerdown + preventDefault keeps focus (and the soft keyboard) on the terminal
+    btn.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      const k = btn.dataset.k;
+      if (k === 'ctrl') { setCtrl(!ctrl); }
+      else if (SEQ[k]) { send(SEQ[k]); }
+      else { send(k); }
+      term.focus();
+    });
+  });
+
+  term.onResize(function (s) { Bridge.resize(s.cols, s.rows); });
+  window.addEventListener('resize', function () { fit.fit(); });
+
+  Bridge.ready(term.cols, term.rows);
+  term.focus();
+</script>
+</body>
+</html>

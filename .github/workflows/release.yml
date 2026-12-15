@@ -1,0 +1,159 @@
+name: Build & Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version, e.g. 1.2.0 (empty = auto 0.1.<run number>)'
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Builds a static aarch64 proot on a native arm64 runner and smoke-tests it.
+  # Skipped when the repo variable PROOT_URL is set (then that binary is used instead).
+  proot:
+    if: ${{ vars.PROOT_URL == '' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: out
+          key: proot-aarch64-v5.4.0-alpine3.20-r2
+      - name: Build static proot (Alpine, musl)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p out
+          docker run --rm -v "$PWD/out:/out" arm64v8/alpine:3.20 sh -eux -c '
+            apk add --no-cache bash bsd-compat-headers coreutils gcc git grep \
+              libarchive-dev libarchive-static linux-headers lzo make musl-dev \
+              talloc-dev talloc-static uthash-dev
+            git clone --depth 1 --branch v5.4.0 https://github.com/proot-me/proot /src
+            cd /src/src
+            export LDFLAGS="-static -ltalloc"
+            make loader.elf build.h
+            make proot
+            strip proot
+            ./proot --version
+            cp proot /out/proot
+          '
+      - name: Smoke test
+        run: |
+          chmod +x out/proot
+          out/proot --version
+          # must be fully static, otherwise it cannot run on Android
+          if ldd out/proot 2>&1 | grep -qv "not a dynamic executable"; then
+            echo "::error::proot is not statically linked"; ldd out/proot || true; exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proot-aarch64
+          path: out/proot
+          if-no-files-found: error
+
+  build:
+    needs: proot
+    if: ${{ !cancelled() && (needs.proot.result == 'success' || needs.proot.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out version
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="$GITHUB_REF_NAME"
+          elif [[ -n "$INPUT_VERSION" ]]; then
+            TAG="v${INPUT_VERSION#v}"
+          else
+            TAG="v0.1.$GITHUB_RUN_NUMBER"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install SDK / NDK pieces
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+
+      - name: Get proot built by the previous job
+        if: ${{ vars.PROOT_URL == '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: proot-aarch64
+          path: proot-bin
+
+      - name: Fetch xterm.js and proot
+        env:
+          PROOT_URL: ${{ vars.PROOT_URL }}
+        run: |
+          if [ -z "$PROOT_URL" ]; then export PROOT_BIN="$PWD/proot-bin/proot"; fi
+          ./scripts/fetch-assets.sh
+
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.KS_PASS }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KEY_ALIAS" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "::error::Release tags must be signed with a stable key. Run scripts/setup-signing.sh once (sets KEYSTORE_B64, KS_PASS, KEY_ALIAS)."
+            exit 1
+          else
+            echo "::warning::No signing secrets - manual build is signed with a throwaway debug key"
+          fi
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build release APK
+        env:
+          APP_VERSION: ${{ steps.ver.outputs.version }}
+          APP_VERSION_CODE: ${{ github.run_number }}
+          KS_PASS: ${{ secrets.KS_PASS }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK contents
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          LIST=$(unzip -l "$APK")
+          for f in lib/arm64-v8a/libproot.so lib/arm64-v8a/libdeckpty.so assets/xterm.js assets/terminal.html; do
+            echo "$LIST" | grep -q "$f" || { echo "::error::$f missing from APK"; exit 1; }
+          done
+          cp "$APK" "DeckTerm-${{ steps.ver.outputs.tag }}-arm64.apk"
+
+      - name: Publish GitHub release (marked Latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: DeckTerm ${{ steps.ver.outputs.tag }}
+          files: DeckTerm-${{ steps.ver.outputs.tag }}-arm64.apk
+          generate_release_notes: true
+          make_latest: 'true'
+          fail_on_unmatched_files: true
