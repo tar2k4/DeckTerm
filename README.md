@@ -77,3 +77,4 @@ gradle :app:assembleRelease
 - รองรับ arm64-v8a อย่างเดียว
 - ลิงก์ rootfs อยู่ใน `Distros.kt` แต่ละ distro ลองหลายลิงก์ตามลำดับ และ Ubuntu/Debian หาไฟล์ล่าสุดจากหน้า index ให้เอง
 - โค้ดชุดนี้ยังไม่เคย build หรือรันบนเครื่องจริง ถ้า CI หรือบนมือถือมีปัญหา ส่ง log มาแก้ต่อได้
+# DeckTerm
