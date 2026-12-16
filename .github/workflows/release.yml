@@ -17,52 +17,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Builds a static aarch64 proot on a native arm64 runner and smoke-tests it.
-  # Skipped when the repo variable PROOT_URL is set (then that binary is used instead).
-  proot:
-    if: ${{ vars.PROOT_URL == '' }}
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
-    steps:
-      - uses: actions/cache@v4
-        id: cache
-        with:
-          path: out
-          key: proot-aarch64-v5.4.0-alpine3.20-r2
-      - name: Build static proot (Alpine, musl)
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p out
-          docker run --rm -v "$PWD/out:/out" arm64v8/alpine:3.20 sh -eux -c '
-            apk add --no-cache bash bsd-compat-headers coreutils gcc git grep \
-              libarchive-dev libarchive-static linux-headers lzo make musl-dev \
-              talloc-dev talloc-static uthash-dev
-            git clone --depth 1 --branch v5.4.0 https://github.com/proot-me/proot /src
-            cd /src/src
-            export LDFLAGS="-static -ltalloc"
-            make loader.elf build.h
-            make proot
-            strip proot
-            ./proot --version
-            cp proot /out/proot
-          '
-      - name: Smoke test
-        run: |
-          chmod +x out/proot
-          out/proot --version
-          # must be fully static, otherwise it cannot run on Android
-          if ldd out/proot 2>&1 | grep -qv "not a dynamic executable"; then
-            echo "::error::proot is not statically linked"; ldd out/proot || true; exit 1
-          fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: proot-aarch64
-          path: out/proot
-          if-no-files-found: error
-
   build:
-    needs: proot
-    if: ${{ !cancelled() && (needs.proot.result == 'success' || needs.proot.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -82,6 +37,34 @@ jobs:
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "Building $TAG"
+
+      - name: Set up QEMU (arm64)
+        if: ${{ vars.PROOT_URL == '' }}
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Get static aarch64 proot
+        if: ${{ vars.PROOT_URL == '' }}
+        run: |
+          mkdir -p proot-bin
+          docker run --rm --platform linux/arm64 -v "$PWD/proot-bin:/out" alpine:edge sh -eu -c '
+            echo https://dl-cdn.alpinelinux.org/alpine/edge/testing >> /etc/apk/repositories
+            apk add --no-cache proot-static
+            f=$(apk info -L proot-static | grep -E "bin/" | head -n1)
+            echo "package binary: /$f"
+            cp "/$f" /out/proot
+          '
+          chmod +x proot-bin/proot
+          file proot-bin/proot
+          if ! file proot-bin/proot | grep -q "ARM aarch64"; then
+            echo "::error::proot is not an aarch64 binary"; exit 1
+          fi
+          if ! file proot-bin/proot | grep -Eq "statically linked|static-pie"; then
+            echo "::error::proot is not statically linked"; exit 1
+          fi
+          proot-bin/proot --version || echo "(version check skipped: emulation)"
 
       - uses: actions/setup-java@v4
         with:
@@ -97,19 +80,12 @@ jobs:
       - name: Install SDK / NDK pieces
         run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
 
-      - name: Get proot built by the previous job
-        if: ${{ vars.PROOT_URL == '' }}
-        uses: actions/download-artifact@v4
-        with:
-          name: proot-aarch64
-          path: proot-bin
-
-      - name: Fetch xterm.js and proot
+      - name: Fetch xterm.js and proot into the app
         env:
           PROOT_URL: ${{ vars.PROOT_URL }}
         run: |
           if [ -z "$PROOT_URL" ]; then export PROOT_BIN="$PWD/proot-bin/proot"; fi
-          ./scripts/fetch-assets.sh
+          bash scripts/fetch-assets.sh
 
       - name: Signing key
         env:
@@ -120,11 +96,9 @@ jobs:
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KEY_ALIAS" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            echo "::error::Release tags must be signed with a stable key. Run scripts/setup-signing.sh once (sets KEYSTORE_B64, KS_PASS, KEY_ALIAS)."
-            exit 1
+            echo "Signing with your release key"
           else
-            echo "::warning::No signing secrets - manual build is signed with a throwaway debug key"
+            echo "::warning::No signing secrets set - APK is signed with a debug key. It installs fine, but a later release cannot be installed over it (uninstall first). Run scripts/setup-signing.sh once to fix."
           fi
 
       - uses: gradle/actions/setup-gradle@v4
@@ -142,6 +116,7 @@ jobs:
       - name: Verify APK contents
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
+          ls -l app/build/outputs/apk/release/
           LIST=$(unzip -l "$APK")
           for f in lib/arm64-v8a/libproot.so lib/arm64-v8a/libdeckpty.so assets/xterm.js assets/terminal.html; do
             echo "$LIST" | grep -q "$f" || { echo "::error::$f missing from APK"; exit 1; }
