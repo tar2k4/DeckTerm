@@ -1,81 +1,59 @@
 # DeckTerm
 
-แอป terminal บน Android ที่เขียนเอง (ไม่ได้ fork Termux) รัน Linux rootfs ผ่าน proot
+แอป terminal บน Android สำหรับรัน Linux เต็มรูปแบบในมือถือ โดยไม่ต้อง root เครื่อง
 
-- Debian 13 (trixie), Ubuntu 24.04, Kali (NetHunter minimal)
-- เปิดได้ 2 โหมดต่อ distro: `user@localhost` และ `root@localhost` (fake root ผ่าน proot ไม่ต้อง root เครื่อง)
-- เทอร์มินัล = xterm.js ใน WebView + PTY ของตัวเอง (`app/src/main/cpp/pty.c`)
-- แถวปุ่ม ESC / TAB / CTRL / ลูกศร / - / | ใต้คีย์บอร์ด
-- มี foreground service: ปิดหน้าจอหรือสลับแอป shell ไม่ถูกฆ่า (ปิดทั้งหมดได้จากปุ่ม Exit all ในแจ้งเตือน)
-- `sudo` ใช้ได้ในโหมด user (หลัง `apt install sudo` ในโหมด root)
-- ตั้งค่า apt/dpkg ให้ทำงานใต้ proot ได้และเร็วขึ้นให้อัตโนมัติ
+มี 3 distro ให้เลือก
+- Debian 13 (trixie)
+- Ubuntu 24.04
+- Kali Linux (minimal)
 
-## ใช้งานครั้งแรก
+แต่ละ distro เปิดได้ 2 โหมด
+- **User** เข้าเป็น `user@localhost` (ผู้ใช้ทั่วไป uid 1000)
+- **Root** เข้าเป็น `root@localhost` (root จำลองภายในแอป ไม่กระทบระบบ Android)
 
-1. เปิดแอป → Install distro ที่ต้องการ (ต้องมีที่ว่างราว 1.5 GB)
-2. เข้าโหมด Root แล้วรัน `apt update && apt install -y sudo`
-3. จากนั้นโหมด User ใช้ `sudo apt install ...` ได้
+## ติดตั้งแอป
 
-ถ้า shell ค้างหรือเด้งตอนเปิด ให้เปิด **Compatibility mode** บนหน้าแรก (ช้าลงแต่เข้ากับเคอร์เนลแปลกๆ ได้)
+1. เปิดหน้า **Releases** ของ repo นี้ แล้วโหลดไฟล์ `DeckTerm-<เวอร์ชัน>-arm64.apk` จากรุ่น **Latest**
+2. เปิดไฟล์ APK แล้วอนุญาต "ติดตั้งแอปจากแหล่งที่ไม่รู้จัก" เมื่อระบบถาม
+3. เปิดแอป DeckTerm
 
-## โครงสร้าง
+ต้องใช้ Android 8.0 ขึ้นไป และเครื่องแบบ arm64 (มือถือส่วนใหญ่ปัจจุบัน)
 
-| ส่วน | ไฟล์ |
-|---|---|
-| PTY (JNI, C) | `app/src/main/cpp/pty.c` |
-| คำสั่ง proot (user/root, hostname) | `Proot.kt` |
-| ดาวน์โหลด (ลองหลายลิงก์) + แตก rootfs + ตั้งค่า | `Installer.kt`, `Distros.kt` |
-| Shell session + service | `Session.kt`, `KeepAliveService.kt` |
-| UI | `MainActivity.kt`, `TerminalActivity.kt`, `assets/terminal.html` |
-| CI/Release | `.github/workflows/release.yml` |
+## เริ่มใช้งาน
 
-## อัปโหลดขึ้น GitHub
+1. หน้าแรกจะแสดง distro ทั้ง 3 กด **Install** ที่ตัวที่ต้องการ แอปจะดาวน์โหลดและติดตั้งให้เอง ใช้เวลาไม่กี่นาที ต้องต่ออินเทอร์เน็ตและมีที่ว่างราว 1.5 GB
+2. ติดตั้งเสร็จแล้วจะมีปุ่ม **User** และ **Root** กดเพื่อเปิด terminal
+3. เริ่มพิมพ์คำสั่งได้เลย เช่น
 
 ```bash
-git init && git add . && git commit -m "DeckTerm"
-git branch -M main
-git remote add origin git@github.com:<you>/DeckTerm.git
-git push -u origin main
+apt update
+apt install -y git python3 curl
 ```
 
-## ตั้งค่า signing (ทำครั้งเดียว ก่อน release ครั้งแรก)
+ติดตั้งแพ็กเกจต้องทำในโหมด **Root** ส่วนโหมด **User** ใช้รันโปรแกรมและทำงานในโฟลเดอร์ `/home/user`
 
-```bash
-gh auth login
-./scripts/setup-signing.sh
-```
+## ปุ่มลัดใต้คีย์บอร์ด
 
-สคริปต์สร้าง keystore แล้วตั้ง secrets `KEYSTORE_B64`, `KS_PASS`, `KEY_ALIAS` ให้เอง และเก็บสำรองไว้ที่ `~/deckterm-release/` (เก็บไฟล์นี้ไว้ให้ดี)
-build ที่มาจาก tag จะ **ล้มเหลวทันที** ถ้ายังไม่ได้ตั้ง เพื่อไม่ให้ปล่อย APK ที่เซ็นด้วยคีย์สุ่ม
+แถวปุ่มใต้หน้าจอ: `ESC` `TAB` `CTRL` `←` `↑` `↓` `→` `-` `/` `|`
 
-## ออก release (เวอร์ชันล่าสุดอัตโนมัติ)
+`CTRL` กดครั้งเดียวแล้วตามด้วยตัวอักษร เช่น กด `CTRL` แล้วกด `c` = Ctrl+C
 
-```bash
-git tag v1.0.0 && git push origin v1.0.0
-```
+## ทำงานเบื้องหลัง
 
-workflow จะ build proot (arm64 runner) → ทดสอบว่าเป็น static → build APK → ตรวจว่าใน APK มี `libproot.so`, `libdeckpty.so`, xterm → สร้าง Release พร้อม `DeckTerm-v1.0.0-arm64.apk` ติดป้าย **Latest**
-ลิงก์ถาวรเวอร์ชันล่าสุด: `https://github.com/<you>/DeckTerm/releases/latest`
+เมื่อมี terminal เปิดอยู่ แอปจะแสดงการแจ้งเตือนถาวร ทำให้ปิดหน้าจอหรือสลับไปแอปอื่นแล้ว shell ไม่ถูกปิด กลับมาเปิดเซสชันเดิมได้
+ปิดทุกเซสชันได้จากปุ่ม **Exit all** ในแจ้งเตือน พิมพ์ `exit` ใน terminal เพื่อปิดเซสชันนั้น
 
-กด Actions → Build & Release → Run workflow เองก็ได้ (ไม่ใส่เวอร์ชัน = `v0.1.<run number>`, เซ็นด้วย debug key ถ้ายังไม่ตั้ง secrets)
+## ถ้า shell เด้งหรือค้างตอนเปิด
 
-## proot
+เปิด **Compatibility mode** ที่หน้าแรก แล้วเปิด terminal ใหม่ โหมดนี้ช้าลงเล็กน้อยแต่เข้ากับเคอร์เนลบางรุ่นได้ดีกว่า
 
-workflow build proot แบบ static จาก source บน `ubuntu-24.04-arm` (ฟรีสำหรับ repo สาธารณะ)
-ถ้า job นี้พัง หรือ repo เป็น private ให้ตั้ง repository variable `PROOT_URL` ชี้ไปที่ไบนารี proot aarch64 แบบ static job build จะถูกข้ามและใช้ไฟล์นั้นแทน
+## ลบ distro
 
-build ในเครื่อง:
-
-```bash
-PROOT_BIN=/path/to/proot ./scripts/fetch-assets.sh
-gradle :app:assembleRelease
-```
+กด **Delete** ที่การ์ดของ distro นั้น ไฟล์ทั้งหมดใน distro รวมถึง `/root` และ `/home/user` จะถูกลบถาวร ควรสำรองไฟล์ที่ต้องการก่อน
 
 ## ข้อจำกัด
 
-- `targetSdk = 28` โดยตั้งใจ: Android 10+ บล็อกการ exec ไฟล์ในโฟลเดอร์ข้อมูลแอปเมื่อ targetSdk ≥ 29 ซึ่ง proot ต้องใช้ จึงลง Google Play ไม่ได้ ใช้แจก APK จาก GitHub (Android 14+ ยังติดตั้ง APK แบบนี้ได้ตามปกติ)
-- รองรับ arm64-v8a อย่างเดียว
-- ลิงก์ rootfs อยู่ใน `Distros.kt` แต่ละ distro ลองหลายลิงก์ตามลำดับ และ Ubuntu/Debian หาไฟล์ล่าสุดจากหน้า index ให้เอง
-- โค้ดชุดนี้ยังไม่เคย build หรือรันบนเครื่องจริง ถ้า CI หรือบนมือถือมีปัญหา ส่ง log มาแก้ต่อได้
-# DeckTerm
-# DeckTerm
+- ในโหมด User ใช้ `sudo` ไม่ได้ งานที่ต้องใช้สิทธิ์ผู้ดูแลให้เปิดโหมด Root แทน
+- เป็น Linux ที่รันผ่าน proot จึงช้ากว่า Linux จริง และบางโปรแกรมที่ต้องใช้ระดับเคอร์เนลอาจใช้ไม่ได้ (เช่น Docker, systemd, เครื่องมือที่ต้องคุมการ์ดเครือข่ายโดยตรง)
+- ไม่มีหน้าจอกราฟิก มีเฉพาะ terminal
+- แอปนี้ลงจาก GitHub Releases เท่านั้น ไม่อยู่บน Google Play
